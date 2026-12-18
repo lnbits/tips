@@ -1,0 +1,118 @@
+{
+  "version": 1,
+  "description": "Bind individual tips to a native receiving wallet and track settlement and delivery.",
+  "operations": [
+    {
+      "op": "add_field",
+      "table": "tip_jars",
+      "field": "onchain_wallet_id",
+      "type": "string",
+      "default": ""
+    },
+    {
+      "op": "add_field",
+      "table": "tip_jars",
+      "field": "onchain_wallet_name",
+      "type": "string",
+      "default": ""
+    },
+    {
+      "op": "add_field",
+      "table": "tip_jars",
+      "field": "onchain_limit",
+      "type": "integer",
+      "default": 0
+    },
+    {
+      "op": "add_field",
+      "table": "tip_jars",
+      "field": "webhook",
+      "type": "string",
+      "default": ""
+    },
+    {
+      "op": "add_field",
+      "table": "tip_jars",
+      "field": "deleting",
+      "type": "boolean",
+      "default": false
+    },
+    {
+      "op": "add_field",
+      "table": "tips",
+      "field": "wallet_id",
+      "type": "string",
+      "default": ""
+    },
+    {
+      "op": "add_field",
+      "table": "tips",
+      "field": "method",
+      "type": "string",
+      "default": ""
+    },
+    {
+      "op": "add_field",
+      "table": "tips",
+      "field": "address",
+      "type": "string",
+      "default": ""
+    },
+    {
+      "op": "add_field",
+      "table": "tips",
+      "field": "status_token",
+      "type": "string",
+      "default": ""
+    },
+    {
+      "op": "add_field",
+      "table": "tips",
+      "field": "needs_check",
+      "type": "boolean",
+      "default": false
+    },
+    {
+      "op": "add_field",
+      "table": "tips",
+      "field": "checked_at",
+      "type": "integer",
+      "default": 0
+    },
+    {
+      "op": "add_field",
+      "table": "tips",
+      "field": "webhook_status",
+      "type": "string",
+      "default": ""
+    },
+    {
+      "op": "add_field",
+      "table": "tips",
+      "field": "payout_status",
+      "type": "string",
+      "default": ""
+    },
+    {
+      "op": "add_field",
+      "table": "tips",
+      "field": "support_percent",
+      "type": "integer",
+      "default": 0
+    },
+    {
+      "op": "add_field",
+      "table": "tips",
+      "field": "support_lnurl",
+      "type": "string",
+      "default": ""
+    },
+    {
+      "op": "add_field",
+      "table": "tips",
+      "field": "webhook",
+      "type": "string",
+      "default": ""
+    }
+  ]
+}

@@ -1,6 +1,7 @@
 const state = {
   currencies: ['sat'],
-  invoiceUnsubscribe: null,
+  checkout: null,
+  pollTimer: null,
   jar: null,
   jarId: null,
   qrApp: null
@@ -14,20 +15,21 @@ const tipForm = document.querySelector('#tip-form')
 const tipFormColumn = document.querySelector('#tip-form-column')
 const createInvoiceButton = document.querySelector('#create-invoice-button')
 const publicPage = document.querySelector('#public-page')
-const runtimeStatus = document.querySelector('#runtime-status')
+const methodSelector = document.querySelector('#payment-method')
 const invoiceDialog = document.querySelector('#invoice-dialog')
 const invoiceQrCode = document.querySelector('#invoice-qrcode')
 const invoiceStatus = document.querySelector('#invoice-status')
 const copyInvoiceButton = document.querySelector('#copy-invoice-button')
 const confettiLayer = document.querySelector('#confetti-layer')
-runtimeStatus.textContent = 'sandbox bridge'
 
 createInvoiceButton.addEventListener('click', async event => {
   event.preventDefault()
+  if (state.checkout || createInvoiceButton.disabled) return
   setInvoiceLoading(true)
   try {
     const payload = {
       jarId: state.jarId,
+      method: fieldValue(tipForm, 'method'),
       amount: Number(fieldValue(tipForm, 'amount')),
       currency: fieldValue(tipForm, 'currency') || state.jar?.currency || 'sat',
       name: fieldValue(tipForm, 'name'),
@@ -36,7 +38,7 @@ createInvoiceButton.addEventListener('click', async event => {
 
     const invoice = await client.createInvoice(payload)
     openInvoiceDialog(invoice)
-    await subscribeToPayment(invoice.paymentHash)
+    watchPayment(invoice)
   } catch (error) {
     showError(error)
   } finally {
@@ -55,6 +57,9 @@ copyInvoiceButton.addEventListener('click', () => {
 for (const closeControl of document.querySelectorAll('[data-close-invoice]')) {
   closeControl.addEventListener('click', closeInvoiceDialog)
 }
+
+formField('amount').addEventListener('input', updatePaymentOptions)
+formField('currency').addEventListener('change', updatePaymentOptions)
 
 init().catch(showError)
 
@@ -99,22 +104,27 @@ async function renderPublicPage() {
   }
   state.jar = jar
   const tips = response.tips || []
-  const isOnchain = jar.paymentMethod === 'onchain'
+  formField('method').value =
+    jar.paymentMethod === 'onchain' ? 'onchain' : 'lightning'
+  methodSelector.hidden = jar.paymentMethod !== 'both'
   const jarCurrency = jar.currency || 'sat'
 
   if (Array.isArray(response.currencies)) {
-    state.currencies = [...new Set(['sat', jarCurrency, ...response.currencies])]
+    state.currencies = [
+      ...new Set(['sat', jarCurrency, ...response.currencies])
+    ]
   } else {
     await fetchCurrencies(jarCurrency)
   }
-  setInvoiceFormVisible(!isOnchain)
+  setInvoiceFormVisible(true)
   setCurrencyOptions(jarCurrency)
   setDefaultAmount(jar)
+  updatePaymentOptions()
 
   publicPage.innerHTML = ''
   const title = document.createElement('h2')
   title.className = 'text-h5 text-weight-bold q-mt-none q-mb-sm'
-  title.textContent = jar.title
+  title.textContent = `Tip ${jar.title} some sats!`
 
   const description = document.createElement('p')
   description.className = 'muted'
@@ -122,14 +132,18 @@ async function renderPublicPage() {
 
   publicPage.append(title, description)
 
-  if (isOnchain) {
-    publicPage.append(onchainAddressPanel(jar.onchainAddress))
-  } else {
+  if (jar.paymentMethod !== 'lightning') {
+    const hint = document.createElement('p')
+    hint.textContent = `On-chain tips must exceed ${jar.onchainLimit} sats. Payment requires confirmation.`
+    publicPage.append(hint)
+  }
+  if (jar.suggestedAmounts?.length) {
     const amounts = document.createElement('div')
     amounts.className = 'amount-row'
 
     for (const amount of jar.suggestedAmounts || []) {
-      const chip = document.createElement('span')
+      const chip = document.createElement('button')
+      chip.type = 'button'
       chip.className = 'amount-chip'
       chip.textContent = `${amount} ${currencyLabel(jarCurrency)}`
       chip.addEventListener('click', () => {
@@ -137,6 +151,7 @@ async function renderPublicPage() {
         const currencySelect = formField('currency')
         if (amountInput) amountInput.value = amount
         if (currencySelect) currencySelect.value = jarCurrency
+        updatePaymentOptions()
       })
       amounts.append(chip)
     }
@@ -183,49 +198,13 @@ function setCurrencyOptions(defaultCurrency) {
     option.textContent = currencyLabel(currency)
     select.append(option)
   }
-  select.value = state.currencies.includes(defaultCurrency) ? defaultCurrency : 'sat'
+  select.value = state.currencies.includes(defaultCurrency)
+    ? defaultCurrency
+    : 'sat'
 }
 
 function currencyLabel(currency) {
   return currency === 'sat' ? 'sats' : currency
-}
-
-function onchainAddressPanel(address) {
-  const container = document.createElement('div')
-  container.className = 'onchain-panel'
-
-  if (!address) {
-    const unavailable = document.createElement('p')
-    unavailable.className = 'muted q-my-none'
-    unavailable.textContent = 'No onchain address is available.'
-    container.append(unavailable)
-    return container
-  }
-
-  const qr = document.createElement('div')
-  qr.className = 'onchain-qrcode'
-  renderAddressQrCode(qr, address)
-
-  const label = document.createElement('p')
-  label.className = 'text-caption text-grey-5 q-mb-xs'
-  label.textContent = 'Onchain address'
-
-  const addressText = document.createElement('code')
-  addressText.className = 'onchain-address'
-  addressText.textContent = address
-
-  const copyButton = document.createElement('button')
-  copyButton.className = 'q-btn bg-primary text-white full-width q-mt-md'
-  copyButton.type = 'button'
-  copyButton.textContent = 'Copy Address'
-  copyButton.addEventListener('click', () => {
-    navigator.clipboard?.writeText(address).catch(error => {
-      logFailure('Failed to copy onchain address.', {error})
-    })
-  })
-
-  container.append(qr, label, addressText, copyButton)
-  return container
 }
 
 function setInvoiceFormVisible(visible) {
@@ -237,18 +216,47 @@ function setInvoiceFormVisible(visible) {
 }
 
 function setInvoiceLoading(loading) {
-  createInvoiceButton.disabled = loading
   createInvoiceButton.setAttribute('aria-busy', loading ? 'true' : 'false')
+  updatePaymentOptions()
+}
+
+function updatePaymentOptions() {
+  const jar = state.jar
+  if (!jar) return
+  const amount = Number(formField('amount').value)
+  const sats = formField('currency').value === 'sat'
+  const belowLimit = sats && amount <= jar.onchainLimit
+  const method = formField('method')
+  if (jar.paymentMethod === 'both') {
+    method.querySelector('[value="onchain"]').disabled = belowLimit
+    if (belowLimit) method.value = 'lightning'
+  }
+  createInvoiceButton.disabled =
+    createInvoiceButton.getAttribute('aria-busy') === 'true' ||
+    !Number.isFinite(amount) ||
+    amount <= 0 ||
+    (sats && !Number.isInteger(amount)) ||
+    (jar.paymentMethod === 'onchain' && belowLimit)
 }
 
 function openInvoiceDialog(invoice) {
-  if (!invoice?.paymentRequest || !invoice?.paymentHash) {
+  const chain = invoice?.method === 'onchain'
+  if (!invoice?.tipId || !(chain ? invoice.address : invoice.paymentRequest)) {
     throw new Error('Invalid invoice response.')
   }
-
-  const paymentRequest = invoice.paymentRequest
-  const qrValue = `lightning:${paymentRequest.toUpperCase()}`
-  invoiceStatus.textContent = 'Waiting for payment'
+  const paymentRequest = chain ? invoice.address : invoice.paymentRequest
+  const qrValue = chain
+    ? `bitcoin:${invoice.address}?amount=${(invoice.amountSat / 100000000).toFixed(8)}`
+    : `lightning:${paymentRequest.toUpperCase()}`
+  const address = document.querySelector('#invoice-address')
+  address.hidden = !chain
+  address.textContent = invoice.address || ''
+  document.querySelector('#invoice-dialog-title').textContent =
+    `Pay ${invoice.amountSat} sats`
+  copyInvoiceButton.textContent = chain ? 'Copy address' : 'Copy invoice'
+  invoiceStatus.textContent = chain
+    ? 'Waiting for confirmation'
+    : 'Waiting for payment'
   invoiceStatus.classList.remove('text-positive')
   copyInvoiceButton.dataset.invoice = paymentRequest
   renderQrCode(qrValue)
@@ -282,69 +290,73 @@ function renderQrCode(value) {
         size: 280,
         margin: 3,
         level: 'Q',
-        renderAs: 'svg',
-        class: 'invoice-qrcode-svg'
+        renderAs: 'canvas'
       })
     }
   })
   state.qrApp.mount(invoiceQrCode)
 }
 
-function renderAddressQrCode(container, address) {
-  if (!window.Vue || !window.QrcodeVue?.default) {
-    container.textContent = address
-    return
+function watchPayment(invoice) {
+  state.checkout = invoice
+  const chain = invoice.method === 'onchain'
+  let checking = false
+  async function check() {
+    if (checking || state.checkout !== invoice) return
+    checking = true
+    window.clearTimeout(state.pollTimer)
+    try {
+      const result = await client.checkTip(invoice.tipId)
+      if (state.checkout !== invoice) return
+      if (result.paid) {
+        cleanupPaymentSubscription()
+        invoiceStatus.textContent =
+          state.jar.thankYouMessage || 'Payment received'
+        invoiceStatus.classList.add('text-positive')
+        showConfetti()
+        window.setTimeout(() => {
+          if (state.checkout) return
+          closeInvoiceDialog()
+          renderPublicPage().catch(showError)
+        }, 2000)
+        return
+      }
+      if (result.failed) {
+        cleanupPaymentSubscription()
+        invoiceStatus.textContent =
+          'Invoice expired or failed. Close to try again.'
+        return
+      }
+      invoiceStatus.textContent = chain
+        ? 'Waiting for confirmation'
+        : 'Waiting for payment'
+    } catch {
+      if (state.checkout !== invoice) return
+      invoiceStatus.textContent = 'Payment status unavailable. Retrying…'
+    } finally {
+      checking = false
+    }
+    state.pollTimer = window.setTimeout(check, chain ? 30000 : 5000)
   }
 
-  const qrApp = window.Vue.createApp({
-    render() {
-      return window.Vue.h(window.QrcodeVue.default, {
-        value: address,
-        size: 240,
-        margin: 3,
-        level: 'Q',
-        renderAs: 'svg',
-        class: 'invoice-qrcode-svg'
+  // Subscriptions are hints. Only an owner-bound host check can confirm the payment.
+  if (!chain) {
+    client
+      .subscribePayment(invoice.paymentHash, check)
+      .then(unsubscribe => {
+        if (state.checkout === invoice) state.invoiceUnsubscribe = unsubscribe
+        else unsubscribe()
       })
-    }
-  })
-  qrApp.mount(container)
-}
-
-async function subscribeToPayment(paymentHash) {
-  cleanupPaymentSubscription()
-  state.invoiceUnsubscribe = await client.subscribePayment(paymentHash, event => {
-    if (event.event === 'payment.error') {
-      invoiceStatus.textContent = 'Payment listener disconnected'
-      return
-    }
-
-    const payment = event.data || {}
-    if (
-      event.event === 'payment.settled' ||
-      payment.pending === false ||
-      ['success', 'settled', 'paid'].includes(String(payment.status || ''))
-    ) {
-      handleInvoicePaid()
-    }
-  })
+      .catch(() => {}) // Polling also works without a WebSocket.
+  }
+  state.pollTimer = window.setTimeout(check, chain ? 15000 : 2000)
 }
 
 function cleanupPaymentSubscription() {
-  if (!state.invoiceUnsubscribe) return
-  state.invoiceUnsubscribe()
+  state.checkout = null
+  window.clearTimeout(state.pollTimer)
+  state.invoiceUnsubscribe?.()
   state.invoiceUnsubscribe = null
-}
-
-function handleInvoicePaid() {
-  cleanupPaymentSubscription()
-  invoiceStatus.textContent = 'Payment received'
-  invoiceStatus.classList.add('text-positive')
-  showConfetti()
-  window.setTimeout(() => {
-    closeInvoiceDialog()
-    renderPublicPage().catch(showError)
-  }, 1600)
 }
 
 function showConfetti() {

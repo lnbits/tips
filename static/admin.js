@@ -2,23 +2,33 @@ const client = window.createLNbitsExtensionClient({
   extensionId: 'tips'
 })
 
+function emptyJar() {
+  return {
+    title: 'Support the project',
+    description: 'Leave a tip and a short message.',
+    paymentMethod: 'lightning',
+    currency: 'sat',
+    walletId: null,
+    onchainWalletId: null,
+    onchainLimit: 0,
+    webhook: '',
+    suggestedAmounts: '100,500,1000',
+    thankYouMessage: 'Thanks for the tip.',
+    platformSupportMode: 'none',
+    platformSupportPercentage: 10,
+    platformSupportLnurl: ''
+  }
+}
+
 const app = Vue.createApp({
   data() {
     return {
       creating: false,
-      form: {
-        title: 'Support the project',
-        description: 'Leave a tip and a short message.',
-        paymentMethod: 'lightning',
-        currency: 'sat',
-        walletId: null,
-        watchonlyWalletId: null,
-        suggestedAmounts: '100,500,1000',
-        thankYouMessage: 'Thanks for the tip.',
-        platformSupportMode: 'none',
-        platformSupportPercentage: 10,
-        platformSupportLnurl: ''
-      },
+      exporting: false,
+      editingTip: null,
+      busyTip: null,
+      form: emptyJar(),
+      showJarForm: false,
       editingJarId: null,
       bitcoinRate: {
         loading: false,
@@ -44,6 +54,20 @@ const app = Vue.createApp({
             sortable: true
           },
           {
+            name: 'publicUrl',
+            align: 'left',
+            label: 'Public Page',
+            field: 'id',
+            sortable: false
+          },
+          {
+            name: 'actions',
+            align: 'right',
+            label: '',
+            field: 'id',
+            sortable: false
+          },
+          {
             name: 'walletName',
             align: 'left',
             label: 'Wallet',
@@ -65,18 +89,16 @@ const app = Vue.createApp({
             sortable: false
           },
           {
-            name: 'publicUrl',
+            name: 'onchainWalletName',
+            label: 'On-chain wallet',
             align: 'left',
-            label: 'Public Page',
-            field: 'id',
-            sortable: false
+            field: 'onchainWalletName'
           },
+          {name: 'onchainLimit', label: 'Limit (sats)', field: 'onchainLimit'},
           {
-            name: 'actions',
-            align: 'right',
-            label: '',
-            field: 'id',
-            sortable: false
+            name: 'webhook',
+            label: 'Webhook',
+            field: row => (row.webhook ? 'Configured' : 'Off')
           }
         ],
         loading: false,
@@ -94,6 +116,27 @@ const app = Vue.createApp({
       tipsTable: {
         columns: [
           {
+            name: 'manage',
+            label: 'Manage',
+            align: 'left',
+            field: 'id'
+          },
+          {
+            name: 'paid',
+            align: 'left',
+            label: 'Status',
+            field: 'paid',
+            sortable: true
+          },
+          {
+            name: 'amountSat',
+            align: 'right',
+            label: 'Amount',
+            field: 'amountSat',
+            sortable: true
+          },
+          {name: 'id', label: 'Tip ID', field: 'id'},
+          {
             name: 'createdAt',
             align: 'left',
             label: 'Created',
@@ -106,13 +149,6 @@ const app = Vue.createApp({
             label: 'Jar',
             field: 'jarTitle',
             sortable: false
-          },
-          {
-            name: 'amountSat',
-            align: 'right',
-            label: 'Amount',
-            field: 'amountSat',
-            sortable: true
           },
           {
             name: 'name',
@@ -129,18 +165,23 @@ const app = Vue.createApp({
             sortable: false
           },
           {
-            name: 'paid',
-            align: 'left',
-            label: 'Status',
-            field: 'paid',
-            sortable: true
-          },
-          {
             name: 'paidAt',
             align: 'left',
             label: 'Paid at',
             field: 'paidAt',
             sortable: true
+          },
+          {
+            name: 'method',
+            label: 'Method',
+            field: 'method'
+          },
+          {name: 'address', label: 'Address', field: 'address'},
+          {name: 'webhookStatus', label: 'Webhook', field: 'webhookStatus'},
+          {
+            name: 'payoutStatus',
+            label: 'Platform payout',
+            field: 'payoutStatus'
           },
           {
             name: 'paymentHash',
@@ -162,8 +203,8 @@ const app = Vue.createApp({
       },
       wallets: [],
       currencies: ['sat'],
-      watchonlyWallets: [],
-      watchonlyWalletsLoading: false
+      onchainWallets: [],
+      onchainWalletsLoading: false
     }
   },
 
@@ -171,8 +212,8 @@ const app = Vue.createApp({
     'form.paymentMethod'(value) {
       if (value === 'onchain') {
         this.form.platformSupportMode = 'none'
-        this.fetchWatchonlyWallets()
       }
+      if (value !== 'lightning') this.fetchOnchainWallets()
     },
 
     'form.currency'(value, previous) {
@@ -208,8 +249,8 @@ const app = Vue.createApp({
       }))
     },
 
-    watchonlyWalletOptions() {
-      return this.watchonlyWallets.map(wallet => ({
+    onchainWalletOptions() {
+      return this.onchainWallets.map(wallet => ({
         label: wallet.title,
         value: wallet.id
       }))
@@ -224,7 +265,7 @@ const app = Vue.createApp({
         {
           label: 'Pay to platform',
           value: 'platform',
-          disable: this.form.paymentMethod !== 'lightning'
+          disable: this.form.paymentMethod === 'onchain'
         }
       ]
     },
@@ -234,8 +275,17 @@ const app = Vue.createApp({
     },
 
     canCreateJar() {
-      if (this.form.paymentMethod === 'onchain') {
-        return !!this.form.watchonlyWalletId && !this.watchonlyWalletsLoading
+      if (this.form.paymentMethod !== 'lightning') {
+        if (
+          !this.onchainWalletOptions.some(
+            w => w.value === this.form.onchainWalletId
+          ) ||
+          this.onchainWalletsLoading ||
+          !Number.isSafeInteger(Number(this.form.onchainLimit)) ||
+          Number(this.form.onchainLimit) < 0
+        )
+          return false
+        if (this.form.paymentMethod === 'onchain') return true
       }
       if (!this.form.walletId) return false
       if (!this.platformSupportEnabled) return true
@@ -254,8 +304,9 @@ const app = Vue.createApp({
       this.fetchCurrencies(),
       this.fetchWallets(),
       this.fetchJars(),
-      this.fetchBitcoinRate()
+      this.fetchTips()
     ])
+    await this.fetchBitcoinRate()
   },
 
   methods: {
@@ -296,20 +347,20 @@ const app = Vue.createApp({
       }
     },
 
-    async fetchWatchonlyWallets() {
-      if (this.watchonlyWalletsLoading || this.watchonlyWallets.length) return
+    async fetchOnchainWallets() {
+      if (this.onchainWalletsLoading) return
 
-      this.watchonlyWalletsLoading = true
+      this.onchainWalletsLoading = true
       try {
-        const response = await client.listWatchonlyWallets()
-        this.watchonlyWallets = response.wallets || []
-        if (!this.form.watchonlyWalletId && this.watchonlyWallets.length) {
-          this.form.watchonlyWalletId = this.watchonlyWallets[0].id
+        const response = await client.listOnchainWallets()
+        this.onchainWallets = response.wallets || []
+        if (!this.form.onchainWalletId && this.onchainWallets.length) {
+          this.form.onchainWalletId = this.onchainWallets[0].id
         }
       } catch (error) {
         this.showError(error)
       } finally {
-        this.watchonlyWalletsLoading = false
+        this.onchainWalletsLoading = false
       }
     },
 
@@ -337,9 +388,6 @@ const app = Vue.createApp({
             jar => jar.id === this.selectedJar.id
           )
         }
-        if (!this.selectedJar && this.jars.length) {
-          await this.selectJar(this.jars[0])
-        }
       } catch (error) {
         this.showError(error)
       } finally {
@@ -355,7 +403,7 @@ const app = Vue.createApp({
         const jar = this.editingJarId
           ? await client.updateJar(this.editingJarId, payload)
           : await client.createJar(payload)
-        this.editingJarId = null
+        this.cancelEdit()
         await this.fetchJars()
         if (jar?.id) {
           await this.selectJar(jar)
@@ -368,36 +416,37 @@ const app = Vue.createApp({
     },
 
     jarPayload() {
-        const wallet = this.wallets.find(
-          wallet => wallet.id === this.form.walletId
-        )
-        const watchonlyWallet = this.watchonlyWallets.find(
-          wallet => wallet.id === this.form.watchonlyWalletId
-        )
-        return {
-          title: this.form.title,
-          description: this.form.description,
-          paymentMethod: this.form.paymentMethod,
-          currency: this.form.currency,
-          walletId: this.form.walletId,
-          walletName: wallet?.name || this.form.walletId,
-          watchonlyWalletId: this.form.watchonlyWalletId,
-          watchonlyWalletName:
-            watchonlyWallet?.title || this.form.watchonlyWalletId,
-          suggestedAmounts: this.form.suggestedAmounts
-            .split(',')
-            .map(value => Number(value.trim()))
-            .filter(Boolean),
-          thankYouMessage: this.form.thankYouMessage,
-          platformSupportMode: this.form.platformSupportMode,
-          platformSupportPercentage: Number(this.form.platformSupportPercentage),
-          platformSupportLnurl: this.form.platformSupportLnurl
-        }
+      const wallet = this.wallets.find(
+        wallet => wallet.id === this.form.walletId
+      )
+      const onchainWallet = this.onchainWallets.find(
+        wallet => wallet.id === this.form.onchainWalletId
+      )
+      return {
+        title: this.form.title,
+        description: this.form.description,
+        paymentMethod: this.form.paymentMethod,
+        currency: this.form.currency,
+        walletId: this.form.walletId,
+        walletName: wallet?.name || this.form.walletId,
+        onchainWalletId: this.form.onchainWalletId,
+        onchainLimit: Number(this.form.onchainLimit),
+        webhook: this.form.webhook.trim(),
+        onchainWalletName: onchainWallet?.title || this.form.onchainWalletId,
+        suggestedAmounts: this.form.suggestedAmounts
+          .split(',')
+          .map(value => Number(value.trim()))
+          .filter(Boolean),
+        thankYouMessage: this.form.thankYouMessage,
+        platformSupportMode: this.form.platformSupportMode,
+        platformSupportPercentage: Number(this.form.platformSupportPercentage),
+        platformSupportLnurl: this.form.platformSupportLnurl
+      }
     },
 
     async requestPlatformSupportGrant(payload) {
       if (
-        payload.paymentMethod !== 'lightning' ||
+        payload.paymentMethod === 'onchain' ||
         payload.platformSupportMode !== 'platform'
       ) {
         return
@@ -418,7 +467,7 @@ const app = Vue.createApp({
       Quasar.Dialog.create({
         dark: true,
         title: 'Delete tip jar?',
-        message: `Delete "${jar.title}"? Only the jar row will be deleted. Existing tips are kept.`,
+        message: `Delete "${jar.title}"? This removes all associated tips. Payments already sent cannot be reversed.`,
         cancel: true,
         persistent: true,
         ok: {
@@ -434,7 +483,10 @@ const app = Vue.createApp({
     async deleteJar(jar) {
       this.deletingJarId = jar.id
       try {
-        await client.deleteJar(jar.id)
+        let result
+        do {
+          result = await client.deleteJar(jar.id)
+        } while (result.more)
         if (this.selectedJar?.id === jar.id) {
           this.selectedJar = null
           this.tips = []
@@ -444,6 +496,7 @@ const app = Vue.createApp({
           }
         }
         await this.fetchJars({pagination: this.jarsTable.pagination})
+        await this.fetchTips()
       } catch (error) {
         this.showError(error)
       } finally {
@@ -458,6 +511,7 @@ const app = Vue.createApp({
     },
 
     async editJar(jar) {
+      this.showJarForm = true
       this.editingJarId = jar.id
       this.form = {
         title: jar.title || '',
@@ -465,7 +519,9 @@ const app = Vue.createApp({
         paymentMethod: jar.paymentMethod || 'lightning',
         currency: jar.currency || 'sat',
         walletId: jar.walletId || null,
-        watchonlyWalletId: jar.watchonlyWalletId || null,
+        onchainWalletId: jar.onchainWalletId || null,
+        onchainLimit: jar.onchainLimit || 0,
+        webhook: jar.webhook || '',
         suggestedAmounts: Array.isArray(jar.suggestedAmounts)
           ? jar.suggestedAmounts.join(',')
           : '',
@@ -474,31 +530,24 @@ const app = Vue.createApp({
         platformSupportPercentage: Number(jar.platformSupportPercentage || 10),
         platformSupportLnurl: jar.platformSupportLnurl || ''
       }
-      if (this.form.paymentMethod === 'onchain') {
-        await this.fetchWatchonlyWallets()
+      if (this.form.paymentMethod !== 'lightning') {
+        await this.fetchOnchainWallets()
       }
       await this.selectJar(jar)
     },
 
     cancelEdit() {
+      this.showJarForm = false
       this.editingJarId = null
-      this.form.platformSupportMode =
-        this.form.paymentMethod === 'lightning'
-          ? this.form.platformSupportMode
-          : 'none'
+      this.form = emptyJar()
+      this.form.walletId = this.wallets[0]?.id || null
     },
 
     async fetchTips(props = {}) {
-      if (!this.selectedJar?.id) {
-        this.tips = []
-        this.tipsTable.pagination.rowsNumber = 0
-        return
-      }
-
       const pagination = props.pagination || this.tipsTable.pagination
       this.tipsTable.loading = true
       try {
-        const response = await client.listTips(this.selectedJar.id, {
+        const response = await client.listTips(this.selectedJar?.id, {
           page: pagination.page,
           rowsPerPage: pagination.rowsPerPage,
           sortBy: pagination.sortBy,
@@ -514,6 +563,102 @@ const app = Vue.createApp({
         this.showError(error)
       } finally {
         this.tipsTable.loading = false
+      }
+    },
+
+    async manageTip(tip, action) {
+      if (this.busyTip) return
+      this.busyTip = tip.id
+      try {
+        if (action === 'edit') {
+          await client.updateTip(tip.id, {name: tip.name, message: tip.message})
+          this.editingTip = null
+        }
+        if (action === 'delete') await client.deleteTip(tip.id)
+        if (action === 'retry') await client.retryWebhook(tip.id)
+        if (action === 'check') await client.checkTip(tip.id)
+      } catch (error) {
+        this.showError(error)
+      } finally {
+        this.busyTip = null
+        await this.fetchTips()
+      }
+    },
+
+    confirmRetry(tip) {
+      Quasar.Dialog.create({
+        dark: true,
+        title: 'Retry webhook?',
+        message:
+          'A previous request may have reached the receiver. Make sure it ignores duplicate tip IDs.',
+        cancel: true,
+        ok: {label: 'Retry'}
+      }).onOk(() => this.manageTip(tip, 'retry'))
+    },
+
+    confirmDeleteTip(tip) {
+      Quasar.Dialog.create({
+        dark: true,
+        title: 'Delete this tip?',
+        message:
+          'This removes the tip and stops tracking it. It cannot reverse a payment.',
+        cancel: true,
+        ok: {label: 'Delete', color: 'negative'}
+      }).onOk(() => this.manageTip(tip, 'delete'))
+    },
+
+    async exportTips(jars = false) {
+      if (this.exporting) return
+      this.exporting = true
+      try {
+        const jarId = this.selectedJar?.id
+        const search = (jars ? this.jarsTable : this.tipsTable).search || ''
+        const rows = new Map()
+        let expected
+        for (let page = 1; ; page++) {
+          const result = jars
+            ? await client.listJars({
+                page,
+                rowsPerPage: 100,
+                search,
+                sortBy: 'title'
+              })
+            : await client.listTips(jarId, {
+                page,
+                rowsPerPage: 100,
+                search,
+                sortBy: 'createdAt',
+                descending: true
+              })
+          const items = jars ? result.jars : result.tips
+          expected ??= result.total
+          if (expected > 10000)
+            throw new Error('Narrow your search to export at most 10,000 rows.')
+          if (
+            !Number.isInteger(expected) ||
+            expected !== result.total ||
+            items.length !== Math.min(100, expected - rows.size)
+          ) {
+            throw new Error('List changed during export. Please try again.')
+          }
+          for (const tip of items) {
+            if (
+              !tip.id ||
+              (!jars && jarId && tip.jarId !== jarId) ||
+              rows.has(tip.id)
+            ) {
+              throw new Error('Inconsistent list. Please try again.')
+            }
+            rows.set(tip.id, tip)
+          }
+          if (rows.size === expected) break
+        }
+        if (jars) await client.downloadJars([...rows.values()])
+        else await client.downloadTips([...rows.values()])
+      } catch (error) {
+        this.showError(error)
+      } finally {
+        this.exporting = false
       }
     },
 
@@ -549,7 +694,8 @@ const app = Vue.createApp({
 
     formatTimestamp(timestamp) {
       if (!timestamp) return '-'
-      const millis = Number(timestamp) < 1000000000000 ? timestamp * 1000 : timestamp
+      const millis =
+        Number(timestamp) < 1000000000000 ? timestamp * 1000 : timestamp
       return new Date(millis).toLocaleString()
     },
 
@@ -577,7 +723,6 @@ const app = Vue.createApp({
     const component = name => Vue.resolveComponent(name)
     const QBtn = component('q-btn')
     const QCard = component('q-card')
-    const QForm = component('q-form')
     const QIcon = component('q-icon')
     const QInput = component('q-input')
     const QRadio = component('q-radio')
@@ -603,209 +748,127 @@ const app = Vue.createApp({
       )
 
     return h('main', {class: 'shell q-pa-md', 'data-theme': 'bitcoin'}, [
-      h('header', {class: 'row items-center justify-between q-mb-md q-gutter-md'}, [
-        h('div', {class: 'row items-center q-gutter-sm'}, [
-          h('img', {
-            class: 'tips-icon',
-            src: '/ext-assets/tips/assets/icon.png',
-            alt: ''
-          }),
-          h('div', [
-            h('h1', {class: 'text-h4 text-weight-bold q-my-none'}, 'Tips'),
-            h(
-              'p',
-              {class: 'text-subtitle2 text-grey-5 q-my-none'},
-              'Manage public tip jars.'
-            )
-          ])
-        ]),
-        h(
-          'div',
-          {class: 'runtime-status text-caption text-grey-5 rounded-borders'},
-          'sandbox bridge'
-        )
-      ]),
-
-      h('section', {class: 'row q-col-gutter-md'}, [
-        h('div', {class: 'col-12'}, [
-          h(
-            QCard,
-            {dark: true, class: 'panel q-pa-md full-height'},
+      this.editingTip
+        ? h(
+            component('q-dialog'),
             {
-              default: () => [
-                h('div', {class: 'row items-center justify-between q-mb-sm'}, [
-                  h(
-                    'h2',
-                    {class: 'text-h6 text-weight-bold q-my-none'},
-                    'Bitcoin Rate'
-                  ),
-                  h(
-                    QBtn,
-                    {
-                      flat: true,
-                      dense: true,
-                      icon: 'refresh',
-                      loading: this.bitcoinRate.loading,
-                      onClick: this.fetchBitcoinRate
-                    },
-                    {
-                      default: () => [
-                        h(
-                          QTooltip,
-                          {},
-                          {
-                            default: () => 'Refresh rate'
-                          }
-                        )
-                      ]
-                    }
-                  )
-                ]),
-                this.bitcoinRate.data
-                  ? h('div', [
-                      h('div', {class: 'row q-col-gutter-md'}, [
-                        h('div', {class: 'col-12 col-sm-4'}, [
-                          h(
-                            'div',
-                            {class: 'text-caption text-grey-5'},
-                            'Source'
-                          ),
-                          h(
-                            'div',
-                            {class: 'text-subtitle1 text-weight-medium'},
-                            this.bitcoinRate.data.source || 'External rate'
-                          )
-                        ]),
-                        h('div', {class: 'col-12 col-sm-4'}, [
-                          h(
-                            'div',
-                            {class: 'text-caption text-grey-5'},
-                            'BTC/USD'
-                          ),
-                          h(
-                            'div',
-                            {class: 'text-subtitle1 text-weight-medium'},
-                            this.formatUsd(this.bitcoinRate.data.btcUsd)
-                          )
-                        ]),
-                        h('div', {class: 'col-12 col-sm-4'}, [
-                          h(
-                            'div',
-                            {class: 'text-caption text-grey-5'},
-                            '1,000 sats'
-                          ),
-                          h(
-                            'div',
-                            {class: 'text-subtitle1 text-weight-medium'},
-                            this.formatUsd(this.bitcoinRate.data.sampleAmountUsd)
-                          )
-                        ])
-                      ]),
-                      h(
-                        'div',
-                        {class: 'bitcoin-external-rates'},
-                        [
-                          h(
-                            'div',
-                            {class: 'text-caption text-grey-5 q-mb-sm'},
-                            this.bitcoinRate.data.externalRateSource ||
-                              'External rates'
-                          ),
-                          Array.isArray(this.bitcoinRate.data.externalRates) &&
-                          this.bitcoinRate.data.externalRates.length
-                            ? h(
-                                'div',
-                                {class: 'row q-col-gutter-sm'},
-                                this.bitcoinRate.data.externalRates.map(rate =>
-                                  h(
-                                    'div',
-                                    {
-                                      key: rate.currency,
-                                      class: 'col-6 col-sm-4 col-md-3'
-                                    },
-                                    [
-                                      h(
-                                        'div',
-                                        {
-                                          class: 'external-rate-line'
-                                        },
-                                        [
-                                          h(
-                                            'span',
-                                            {class: 'text-subtitle1'},
-                                            rate.flag || ''
-                                          ),
-                                          h(
-                                            'span',
-                                            {
-                                              class:
-                                                'text-caption text-grey-5 text-weight-medium'
-                                            },
-                                            rate.currency
-                                          ),
-                                          h(
-                                            'span',
-                                            {
-                                              class:
-                                                'text-subtitle2 text-weight-medium'
-                                            },
-                                            this.formatFiatPrice(rate.price)
-                                          )
-                                        ]
-                                      )
-                                    ]
-                                  )
-                                )
-                              )
-                            : h(
-                                'p',
-                                {class: 'muted q-my-none'},
-                                this.bitcoinRate.data.externalRateError ||
-                                  'External rate unavailable.'
-                              )
-                        ]
-                      )
-                    ])
-                  : h(
-                      'p',
-                      {class: 'muted q-my-none'},
-                      this.bitcoinRate.error || 'Rate unavailable.'
-                    )
-              ]
-            }
-          )
-        ]),
-
-        h('div', {class: 'col-12'}, [
-          h(
-            QCard,
-            {dark: true, class: 'panel q-pa-md full-height'},
+              modelValue: true,
+              position: 'top',
+              'onUpdate:modelValue': open => {
+                if (!open) this.editingTip = null
+              }
+            },
             {
-              default: () => [
-                h('div', {class: 'row items-center justify-between q-mb-md'}, [
-                  h(
-                    'h2',
-                    {class: 'text-h6 text-weight-bold q-my-none'},
-                    this.editingJarId ? 'Edit Jar' : 'Create Jar'
-                  ),
-                  this.editingJarId
-                    ? h(QBtn, {
-                        flat: true,
-                        dense: true,
-                        label: 'Cancel',
-                        onClick: this.cancelEdit
-                      })
-                    : null
-                ]),
+              default: () =>
                 h(
-                  QForm,
+                  QCard,
                   {
-                    class: 'q-gutter-md'
+                    dark: true,
+                    class: 'tip-editor q-pa-lg q-gutter-md'
                   },
                   {
                     default: () => [
+                      h('h2', {class: 'text-h6'}, 'Edit tip'),
+                      ...['name', 'message'].map(key =>
+                        h(QInput, {
+                          dark: true,
+                          filled: true,
+                          label: key === 'name' ? 'Name' : 'Message',
+                          type: key === 'name' ? 'text' : 'textarea',
+                          maxlength: key === 'name' ? 60 : 280,
+                          modelValue: this.editingTip[key],
+                          'onUpdate:modelValue': value => {
+                            this.editingTip[key] = value
+                          }
+                        })
+                      ),
+                      h(QBtn, {
+                        label: 'Save',
+                        color: 'primary',
+                        loading: !!this.busyTip,
+                        onClick: () => this.manageTip(this.editingTip, 'edit')
+                      }),
+                      h(QBtn, {
+                        label: 'Cancel',
+                        flat: true,
+                        onClick: () => {
+                          this.editingTip = null
+                        }
+                      })
+                    ]
+                  }
+                )
+            }
+          )
+        : null,
+      h(
+        'header',
+        {class: 'row items-center justify-between q-mb-md q-gutter-md'},
+        [
+          h('div', {class: 'row items-center q-gutter-sm'}, [
+            h('img', {
+              class: 'tips-icon',
+              src: '/ext-assets/tips/assets/icon.png',
+              alt: ''
+            }),
+            h('div', [
+              h('h1', {class: 'text-h4 text-weight-bold q-my-none'}, 'Tips'),
+              h(
+                'p',
+                {class: 'text-subtitle2 text-grey-5 q-my-none'},
+                'Manage public tip jars.'
+              )
+            ])
+          ]),
+          h(QBtn, {
+            label: 'New TipJar',
+            color: 'primary',
+            unelevated: true,
+            onClick: () => {
+              this.cancelEdit()
+              this.showJarForm = true
+            }
+          })
+        ]
+      ),
+
+      h('section', {class: 'row q-col-gutter-md'}, [
+        h(
+          component('q-dialog'),
+          {
+            modelValue: this.showJarForm,
+            position: 'top',
+            'onUpdate:modelValue': open => {
+              if (!open) this.cancelEdit()
+            }
+          },
+          {
+            default: () =>
+              h(
+                QCard,
+                {dark: true, class: 'panel q-pa-md jar-dialog'},
+                {
+                  default: () => [
+                    h(
+                      'div',
+                      {class: 'row items-center justify-between q-mb-md'},
+                      [
+                        h(
+                          'h2',
+                          {class: 'text-h6 text-weight-bold q-my-none'},
+                          this.editingJarId ? 'Edit Jar' : 'Create Jar'
+                        ),
+                        h(QBtn, {
+                          flat: true,
+                          dense: true,
+                          label: 'Cancel',
+                          onClick: this.cancelEdit
+                        })
+                      ]
+                    ),
+                    h('div', {class: 'q-gutter-y-md'}, [
                       h('div', {class: 'row q-col-gutter-md'}, [
-                        h('div', {class: 'col-12 col-md-6 q-gutter-md'}, [
+                        h('div', {class: 'col-12 col-md-6 q-gutter-y-md'}, [
                           formInput('title', {
                             label: 'Title',
                             maxlength: 80
@@ -815,12 +878,18 @@ const app = Vue.createApp({
                             type: 'textarea',
                             maxlength: 280
                           }),
+                          formInput('webhook', {
+                            label: 'Paid tip webhook (optional)',
+                            hint: 'Use a public HTTPS origin approved by the administrator.',
+                            type: 'url',
+                            maxlength: 2048
+                          }),
                           formInput('thankYouMessage', {
                             label: 'Thank you message',
                             maxlength: 160
                           })
                         ]),
-                        h('div', {class: 'col-12 col-md-6 q-gutter-md'}, [
+                        h('div', {class: 'col-12 col-md-6 q-gutter-y-md'}, [
                           h('div', {class: 'row q-gutter-sm'}, [
                             h(QRadio, {
                               modelValue: this.form.paymentMethod,
@@ -840,28 +909,50 @@ const app = Vue.createApp({
                               dark: true,
                               dense: true,
                               val: 'onchain',
-                              label: 'Onchain'
+                              label: 'On-chain'
+                            }),
+                            h(QRadio, {
+                              modelValue: this.form.paymentMethod,
+                              'onUpdate:modelValue': value => {
+                                this.form.paymentMethod = value
+                              },
+                              dark: true,
+                              dense: true,
+                              val: 'both',
+                              label: 'Both'
                             })
                           ]),
-                          this.form.paymentMethod === 'onchain'
+                          this.form.paymentMethod !== 'lightning'
                             ? h(QSelect, {
-                                modelValue: this.form.watchonlyWalletId,
+                                modelValue: this.form.onchainWalletId,
                                 'onUpdate:modelValue': value => {
-                                  this.form.watchonlyWalletId = value
+                                  this.form.onchainWalletId = value
                                 },
                                 dark: true,
                                 filled: true,
                                 dense: true,
                                 emitValue: true,
                                 mapOptions: true,
-                                label: 'Onchain account',
-                                options: this.watchonlyWalletOptions,
-                                loading: this.watchonlyWalletsLoading,
+                                label: 'On-chain wallet',
+                                hint: this.onchainWalletOptions.length
+                                  ? ''
+                                  : 'Configure a mainnet receiving wallet in LNbits.',
+                                options: this.onchainWalletOptions,
+                                loading: this.onchainWalletsLoading,
                                 disable:
-                                  this.watchonlyWalletsLoading ||
-                                  !this.watchonlyWalletOptions.length
+                                  this.onchainWalletsLoading ||
+                                  !this.onchainWalletOptions.length
                               })
-                            : h(QSelect, {
+                            : null,
+                          this.form.paymentMethod !== 'lightning'
+                            ? formInput('onchainLimit', {
+                                label: 'Offer on-chain above (sats)',
+                                type: 'number',
+                                min: 0
+                              })
+                            : null,
+                          this.form.paymentMethod !== 'onchain'
+                            ? h(QSelect, {
                                 modelValue: this.form.walletId,
                                 'onUpdate:modelValue': value => {
                                   this.form.walletId = value
@@ -874,7 +965,8 @@ const app = Vue.createApp({
                                 label: 'Wallet',
                                 options: this.walletOptions,
                                 disable: !this.walletOptions.length
-                              }),
+                              })
+                            : null,
                           h(QSelect, {
                             modelValue: this.form.currency,
                             'onUpdate:modelValue': value => {
@@ -936,13 +1028,12 @@ const app = Vue.createApp({
                             this.editingJarId ? 'Save Changes' : 'Create'
                         }
                       )
-                    ]
-                  }
-                )
-              ]
-            }
-          )
-        ]),
+                    ])
+                  ]
+                }
+              )
+          }
+        ),
 
         h('div', {class: 'col-12'}, [
           h(
@@ -982,6 +1073,13 @@ const app = Vue.createApp({
                             {class: 'text-h6 text-weight-bold q-my-none'},
                             'Jars'
                           ),
+                          h(QBtn, {
+                            flat: true,
+                            dense: true,
+                            label: 'Export CSV',
+                            loading: this.exporting,
+                            onClick: () => this.exportTips(true)
+                          }),
                           h(
                             QInput,
                             {
@@ -1088,6 +1186,19 @@ const app = Vue.createApp({
                                   ]
                                 }
                               ),
+                              h(QBtn, {
+                                flat: true,
+                                dense: true,
+                                round: true,
+                                icon: 'open_in_new',
+                                title: 'Open public jar',
+                                onClick: event => {
+                                  event.stopPropagation()
+                                  client
+                                    .openNewTab(this.publicJarUrl(props.row.id))
+                                    .catch(this.showError)
+                                }
+                              }),
                               h(
                                 QBtn,
                                 {
@@ -1167,8 +1278,16 @@ const app = Vue.createApp({
                               {class: 'text-caption text-grey-5 q-my-none'},
                               this.selectedJar
                                 ? `Selected jar: ${this.selectedJar.title}`
-                                : 'Select a jar to view its tips.'
-                            )
+                                : 'All jars'
+                            ),
+                            this.selectedJar
+                              ? h(QBtn, {
+                                  dense: true,
+                                  flat: true,
+                                  label: 'Show all jars',
+                                  onClick: () => this.selectJar(null)
+                                })
+                              : null
                           ]),
                           h('div', {class: 'row items-center q-gutter-sm'}, [
                             h(
@@ -1185,34 +1304,79 @@ const app = Vue.createApp({
                                 clearable: true,
                                 debounce: 300,
                                 placeholder: 'Search tips',
-                                class: 'jar-search',
-                                disable: !this.selectedJar
+                                class: 'jar-search'
                               },
                               {
                                 prepend: () => h(QIcon, {name: 'search'})
                               }
                             ),
-                            h(
-                              QBtn,
-                              {
-                                flat: true,
-                                dense: true,
-                                label: 'Refresh',
-                                disable: !this.selectedJar,
-                                loading: this.tipsTable.loading,
-                                onClick: () => this.fetchTips()
-                              }
-                            )
+                            h(QBtn, {
+                              flat: true,
+                              dense: true,
+                              label: 'Export CSV',
+                              disable: this.tipsTable.loading,
+                              loading: this.exporting,
+                              onClick: () => this.exportTips()
+                            }),
+                            h(QBtn, {
+                              flat: true,
+                              dense: true,
+                              label: 'Refresh',
+                              loading: this.tipsTable.loading,
+                              onClick: () => this.fetchTips()
+                            })
                           ])
                         ]
                       ),
 
+                    'body-cell-manage': ({row}) =>
+                      h(
+                        QTd,
+                        {},
+                        {
+                          default: () => {
+                            const button = (icon, label, onClick) =>
+                              h(QBtn, {
+                                flat: true,
+                                dense: true,
+                                icon,
+                                title: label,
+                                'aria-label': label,
+                                disable: !!this.busyTip,
+                                onClick
+                              })
+                            return [
+                              button('edit', 'Edit name and message', () => {
+                                this.editingTip = {...row}
+                              }),
+                              button('delete', 'Delete tip', () =>
+                                this.confirmDeleteTip(row)
+                              ),
+                              !row.paid && (row.paymentHash || row.address)
+                                ? button('refresh', 'Check payment', () =>
+                                    this.manageTip(row, 'check')
+                                  )
+                                : null,
+                              row.paid &&
+                              row.webhookStatus &&
+                              !['disabled', 'delivered', 'queued'].includes(
+                                row.webhookStatus
+                              )
+                                ? button('replay', 'Retry webhook', () =>
+                                    this.confirmRetry(row)
+                                  )
+                                : null
+                            ]
+                          }
+                        }
+                      ),
                     'body-cell-createdAt': props =>
                       h(
                         QTd,
                         {props},
                         {
-                          default: () => this.formatTimestamp(props.row.createdAt)
+                          default: () =>
+                            this.formatTimestamp(props.row.createdAt)
                         }
                       ),
 
@@ -1249,11 +1413,162 @@ const app = Vue.createApp({
                         {props},
                         {
                           default: () =>
-                            h('span', {class: 'text-caption'}, props.row.paymentHash)
+                            h(
+                              'span',
+                              {class: 'text-caption'},
+                              props.row.paymentHash
+                            )
                         }
                       )
                   }
                 )
+              ]
+            }
+          )
+        ]),
+
+        h('div', {class: 'col-12'}, [
+          h(
+            QCard,
+            {dark: true, class: 'panel q-pa-md full-height'},
+            {
+              default: () => [
+                h('div', {class: 'row items-center justify-between q-mb-sm'}, [
+                  h(
+                    'h2',
+                    {class: 'text-h6 text-weight-bold q-my-none'},
+                    'Bitcoin Rate'
+                  ),
+                  h(
+                    QBtn,
+                    {
+                      flat: true,
+                      dense: true,
+                      icon: 'refresh',
+                      loading: this.bitcoinRate.loading,
+                      onClick: this.fetchBitcoinRate
+                    },
+                    {
+                      default: () => [
+                        h(
+                          QTooltip,
+                          {},
+                          {
+                            default: () => 'Refresh rate'
+                          }
+                        )
+                      ]
+                    }
+                  )
+                ]),
+                this.bitcoinRate.data
+                  ? h('div', [
+                      h('div', {class: 'row q-col-gutter-md'}, [
+                        h('div', {class: 'col-12 col-sm-4'}, [
+                          h(
+                            'div',
+                            {class: 'text-caption text-grey-5'},
+                            'Source'
+                          ),
+                          h(
+                            'div',
+                            {class: 'text-subtitle1 text-weight-medium'},
+                            this.bitcoinRate.data.source || 'External rate'
+                          )
+                        ]),
+                        h('div', {class: 'col-12 col-sm-4'}, [
+                          h(
+                            'div',
+                            {class: 'text-caption text-grey-5'},
+                            'BTC/USD'
+                          ),
+                          h(
+                            'div',
+                            {class: 'text-subtitle1 text-weight-medium'},
+                            this.formatUsd(this.bitcoinRate.data.btcUsd)
+                          )
+                        ]),
+                        h('div', {class: 'col-12 col-sm-4'}, [
+                          h(
+                            'div',
+                            {class: 'text-caption text-grey-5'},
+                            '1,000 sats'
+                          ),
+                          h(
+                            'div',
+                            {class: 'text-subtitle1 text-weight-medium'},
+                            this.formatUsd(
+                              this.bitcoinRate.data.sampleAmountUsd
+                            )
+                          )
+                        ])
+                      ]),
+                      h('div', {class: 'bitcoin-external-rates'}, [
+                        h(
+                          'div',
+                          {class: 'text-caption text-grey-5 q-mb-sm'},
+                          this.bitcoinRate.data.externalRateSource ||
+                            'External rates'
+                        ),
+                        Array.isArray(this.bitcoinRate.data.externalRates) &&
+                        this.bitcoinRate.data.externalRates.length
+                          ? h(
+                              'div',
+                              {class: 'row q-col-gutter-sm'},
+                              this.bitcoinRate.data.externalRates.map(rate =>
+                                h(
+                                  'div',
+                                  {
+                                    key: rate.currency,
+                                    class: 'col-6 col-sm-4 col-md-3'
+                                  },
+                                  [
+                                    h(
+                                      'div',
+                                      {
+                                        class: 'external-rate-line'
+                                      },
+                                      [
+                                        h(
+                                          'span',
+                                          {class: 'text-subtitle1'},
+                                          rate.flag || ''
+                                        ),
+                                        h(
+                                          'span',
+                                          {
+                                            class:
+                                              'text-caption text-grey-5 text-weight-medium'
+                                          },
+                                          rate.currency
+                                        ),
+                                        h(
+                                          'span',
+                                          {
+                                            class:
+                                              'text-subtitle2 text-weight-medium'
+                                          },
+                                          this.formatFiatPrice(rate.price)
+                                        )
+                                      ]
+                                    )
+                                  ]
+                                )
+                              )
+                            )
+                          : h(
+                              'p',
+                              {class: 'muted q-my-none'},
+                              this.bitcoinRate.data.externalRateError ||
+                                'External rate unavailable.'
+                            )
+                      ])
+                    ])
+                  : h(
+                      'p',
+                      {class: 'muted q-my-none'},
+                      this.bitcoinRate.error || 'Rate unavailable.'
+                    )
               ]
             }
           )

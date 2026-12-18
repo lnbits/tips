@@ -41,11 +41,16 @@ routes!(
     delete_tip_jar,
     list_tip_jar_tips,
     list_tip_wallets,
-    list_tip_watchonly_wallets,
+    list_tip_onchain_wallets,
     get_bitcoin_rate,
     list_tip_currencies,
     get_public_tip_jar,
     create_tip_invoice,
+    update_tip,
+    delete_tip,
+    retry_webhook,
+    check_tip,
+    recover_tips,
     record_payment
 );
 export!(Extension);

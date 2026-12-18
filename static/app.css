@@ -18,6 +18,7 @@ body {
   letter-spacing: 0;
 }
 
+[hidden],
 [v-cloak] {
   display: none;
 }
@@ -125,6 +126,11 @@ button[aria-busy='true'] .button-spinner {
   border-radius: 4px;
   padding: 14px;
   background: rgba(255, 255, 255, 0.06);
+}
+
+.jar-dialog {
+  width: 760px;
+  max-width: 95vw;
 }
 
 .jar-list {
@@ -274,6 +280,9 @@ pre {
   position: relative;
   z-index: 1;
   width: min(100%, 420px);
+  min-width: 0;
+  max-height: 95vh;
+  overflow: auto;
   box-shadow: 0 18px 44px rgba(0, 0, 0, 0.48);
 }
 
@@ -284,17 +293,18 @@ pre {
 
 .invoice-qrcode {
   display: grid;
-  min-height: 300px;
+  grid-template-columns: minmax(0, 1fr);
+  min-height: 250px;
   place-items: center;
   padding: 10px;
   border-radius: 4px;
   background: white;
 }
 
-.invoice-qrcode svg {
+.invoice-qrcode canvas {
   display: block;
-  width: min(100%, 280px);
-  height: auto;
+  max-width: 100%;
+  height: auto !important;
 }
 
 .invoice-status {
@@ -498,4 +508,8 @@ pre {
   .amount-currency-row {
     grid-template-columns: 1fr;
   }
+}
+
+.tip-editor {
+  width: 480px;
 }

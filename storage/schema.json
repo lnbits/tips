@@ -75,6 +75,26 @@
         {
           "name": "updated_at",
           "type": "datetime"
+        },
+        {
+          "name": "onchain_wallet_id",
+          "type": "string"
+        },
+        {
+          "name": "onchain_wallet_name",
+          "type": "string"
+        },
+        {
+          "name": "onchain_limit",
+          "type": "integer"
+        },
+        {
+          "name": "webhook",
+          "type": "string"
+        },
+        {
+          "name": "deleting",
+          "type": "boolean"
         }
       ]
     },
@@ -116,6 +136,50 @@
           "name": "paid_at",
           "type": "datetime",
           "nullable": true
+        },
+        {
+          "name": "wallet_id",
+          "type": "string"
+        },
+        {
+          "name": "method",
+          "type": "string"
+        },
+        {
+          "name": "address",
+          "type": "string"
+        },
+        {
+          "name": "status_token",
+          "type": "string"
+        },
+        {
+          "name": "needs_check",
+          "type": "boolean"
+        },
+        {
+          "name": "checked_at",
+          "type": "integer"
+        },
+        {
+          "name": "webhook_status",
+          "type": "string"
+        },
+        {
+          "name": "payout_status",
+          "type": "string"
+        },
+        {
+          "name": "support_percent",
+          "type": "integer"
+        },
+        {
+          "name": "support_lnurl",
+          "type": "string"
+        },
+        {
+          "name": "webhook",
+          "type": "string"
         }
       ]
     }
