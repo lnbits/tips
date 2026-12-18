@@ -10,16 +10,6 @@ interface host {
     data-json: option<string>
   }
 
-  record storage-append-public-request {
-    table: string,
-    source-id: string,
-    data-json: string
-  }
-
-  record storage-append-public-response {
-    id: string
-  }
-
   record storage-set-request {
     table: string,
     data-json: string
@@ -64,6 +54,7 @@ interface host {
   }
 
   record invoice-public-request {
+    expiry: option<u32>,
     source-id: string,
     amount: f64,
     currency: string,
@@ -100,15 +91,9 @@ interface host {
     success: bool
   }
 
-  record user-wallet-summary {
-    id: string,
-    name: string,
-    currency: option<string>
-  }
-
-  record list-user-wallets-response {
-    wallets: list<user-wallet-summary>
-  }
+  record user-wallet { id: string, name: string, currency: option<string>, wallet-type: string, onchain-network: option<string>, receiving-ready: bool }
+  record wallets-request { wallet-type: option<string> }
+  record wallets-response { wallets: list<user-wallet> }
 
   record http-request-options {
     method: string,
@@ -121,13 +106,6 @@ interface host {
     status-code: u16,
     headers: list<tuple<string, string>>,
     body: string
-  }
-
-  record extension-api-request-options {
-    extension-id: string,
-    method: string,
-    path: string,
-    body: option<string>
   }
 
   record random-id-request {
@@ -153,16 +131,17 @@ interface host {
 
   storage-get: func(request: storage-get-request) -> storage-get-response;
   storage-get-public: func(request: storage-get-request) -> storage-get-response;
-  storage-append-public: func(request: storage-append-public-request) -> storage-append-public-response;
+  record invoice-status-request { payment-hash: string, source-id: string }
+  record invoice-status-response { paid: bool, pending: bool, failed: bool, amount-msat: s64 }
+  invoice-status: func(request: invoice-status-request) -> invoice-status-response;
   storage-set: func(request: storage-set-request) -> storage-set-response;
   storage-get-paginated: func(request: storage-paginated-request) -> storage-paginated-response;
   storage-delete: func(request: storage-delete-request) -> storage-delete-response;
   create-invoice: func(request: invoice-request) -> invoice-response;
   create-invoice-public: func(request: invoice-public-request) -> invoice-response;
   pay-lnurl: func(request: pay-lnurl-request) -> pay-invoice-response;
-  list-user-wallets: func() -> list-user-wallets-response;
+  list-user-wallets: func(request: wallets-request) -> wallets-response;
   http-request: func(request: http-request-options) -> http-response-data;
-  extension-api-request: func(request: extension-api-request-options) -> http-response-data;
   random-id: func(request: random-id-request) -> random-id-response;
   now: func() -> now-response;
   log: func(request: log-request) -> log-response;
@@ -289,8 +268,28 @@ interface utils-lightning {
   random-secret-and-hash: func(request: random-secret-and-hash-request) -> random-secret-and-hash-response;
 }
 
+interface scheduler {
+  record query { scope: string, limit: u32, offset: u32 }
+  record jobs { schedules-json: string }
+  record policy { id: option<string>, scope: string, handler: string, cron-expression: string, timezone: string, payload-json: string, enabled: bool }
+  record job { schedule-json: string }
+  list-schedules: func(request: query) -> jobs;
+  set-schedule: func(request: policy) -> job;
+}
+
+interface onchain {
+  record reserve-request { table: string, source-id: string, checkout-id: string }
+  record reserve-response { address: string, network: string, status-token: string }
+  reserve-address-public: func(request: reserve-request) -> reserve-response;
+  record query { wallet-id: string, source-id: string, checkout-id: string, address: string, status-token: option<string> }
+  record totals { received-sat: u64, confirmed-sat: u64, unconfirmed-sat: u64, checked-at: u64 }
+  payment-status: func(request: query) -> totals;
+}
+
 world tips {
   import host;
+  import onchain;
+  import scheduler;
   import utils-currencies;
   import utils-server;
   import utils-lightning;
@@ -301,10 +300,15 @@ world tips {
   export delete-tip-jar: func(request-json: string) -> string;
   export list-tip-jar-tips: func(request-json: string) -> string;
   export list-tip-wallets: func(request-json: string) -> string;
-  export list-tip-watchonly-wallets: func(request-json: string) -> string;
+  export list-tip-onchain-wallets: func(request-json: string) -> string;
   export get-bitcoin-rate: func(request-json: string) -> string;
   export list-tip-currencies: func(request-json: string) -> string;
   export get-public-tip-jar: func(request-json: string) -> string;
   export create-tip-invoice: func(request-json: string) -> string;
+  export update-tip: func(request: string) -> string;
+  export delete-tip: func(request: string) -> string;
+  export retry-webhook: func(request: string) -> string;
+  export check-tip: func(request: string) -> string;
+  export recover-tips: func(request: string) -> string;
   export record-payment: func(event-json: string) -> string;
 }

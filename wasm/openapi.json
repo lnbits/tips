@@ -25,7 +25,7 @@
     },
     "PaymentMethod": {
       "type": "string",
-      "enum": ["lightning", "onchain"],
+      "enum": ["lightning", "onchain", "both"],
       "description": "How the tip jar receives tips."
     },
     "PlatformSupportMode": {
@@ -36,11 +36,6 @@
     "TipJarBaseRequest": {
       "type": "object",
       "properties": {
-        "id": {
-          "type": "string",
-          "maxLength": 64,
-          "description": "Optional caller-supplied jar ID. Non alphanumeric characters are removed."
-        },
         "title": {
           "type": "string",
           "maxLength": 80,
@@ -92,6 +87,16 @@
           "type": "string",
           "maxLength": 2048,
           "description": "Lightning Address or LNURL used for platform support payments."
+        },
+        "webhook": {
+          "type": "string",
+          "maxLength": 2048,
+          "description": "Optional public HTTPS webhook on an approved origin."
+        },
+        "onchainLimit": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Offer on-chain payment strictly above this many satoshis."
         }
       }
     },
@@ -129,21 +134,21 @@
         },
         {
           "type": "object",
-          "required": ["paymentMethod", "watchonlyWalletId"],
+          "required": ["paymentMethod", "onchainWalletId"],
           "properties": {
             "paymentMethod": {
               "type": "string",
               "enum": ["onchain"]
             },
-            "watchonlyWalletId": {
+            "onchainWalletId": {
               "type": "string",
               "maxLength": 128,
-              "description": "Watchonly wallet ID used to generate receive addresses."
+              "description": "Onchain wallet ID used to generate receive addresses."
             },
-            "watchonlyWalletName": {
+            "onchainWalletName": {
               "type": "string",
               "maxLength": 120,
-              "description": "Display name for the selected Watchonly wallet."
+              "description": "Display name for the selected Onchain wallet."
             }
           }
         }
@@ -156,6 +161,29 @@
         },
         {
           "$ref": "#/schemas/OnchainTipJarRequest"
+        },
+        {
+          "allOf": [
+            {
+              "$ref": "#/schemas/TipJarBaseRequest"
+            },
+            {
+              "type": "object",
+              "required": ["paymentMethod", "walletId", "onchainWalletId"],
+              "properties": {
+                "paymentMethod": {
+                  "type": "string",
+                  "enum": ["both"]
+                },
+                "walletId": {
+                  "type": "string"
+                },
+                "onchainWalletId": {
+                  "type": "string"
+                }
+              }
+            }
+          ]
         }
       ]
     },
@@ -168,9 +196,8 @@
         "paymentMethod",
         "currency",
         "walletId",
-        "watchonlyWalletId",
+        "onchainWalletId",
         "walletName",
-        "onchainAddress",
         "slug",
         "suggestedAmounts",
         "thankYouMessage",
@@ -204,17 +231,13 @@
           "type": "string",
           "description": "LNbits wallet ID for Lightning jars, otherwise empty."
         },
-        "watchonlyWalletId": {
+        "onchainWalletId": {
           "type": "string",
-          "description": "Watchonly wallet ID for onchain jars, otherwise empty."
+          "description": "Onchain wallet ID for onchain jars, otherwise empty."
         },
         "walletName": {
           "type": "string",
           "description": "Display name for the selected wallet."
-        },
-        "onchainAddress": {
-          "type": "string",
-          "description": "Current onchain receive address for onchain jars."
         },
         "slug": {
           "type": "string",
@@ -253,6 +276,22 @@
           "type": "integer",
           "format": "int64",
           "description": "Last update timestamp returned by the extension runtime."
+        },
+        "webhook": {
+          "type": "string",
+          "maxLength": 2048,
+          "description": "Optional public HTTPS webhook on an approved origin."
+        },
+        "onchainLimit": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Offer on-chain payment strictly above this many satoshis."
+        },
+        "onchainWalletName": {
+          "type": "string"
+        },
+        "deleting": {
+          "type": "boolean"
         }
       }
     },
@@ -324,6 +363,18 @@
             "paymentHash": {
               "type": "string",
               "description": "Lightning payment hash for the tip."
+            },
+            "address": {
+              "type": "string"
+            },
+            "method": {
+              "type": "string"
+            },
+            "payoutStatus": {
+              "type": "string"
+            },
+            "webhookStatus": {
+              "type": "string"
             }
           }
         }
@@ -382,8 +433,11 @@
         },
         "deleted": {
           "type": "boolean",
-          "enum": [true],
           "description": "Whether the jar was deleted."
+        },
+        "more": {
+          "type": "boolean",
+          "description": "Repeat the DELETE request while true."
         }
       }
     },
@@ -477,21 +531,17 @@
         }
       }
     },
-    "WatchonlyWallet": {
+    "OnchainWallet": {
       "type": "object",
-      "required": ["id", "title", "balance", "network"],
+      "required": ["id", "title", "network"],
       "properties": {
         "id": {
           "type": "string",
-          "description": "Watchonly wallet ID."
+          "description": "Onchain wallet ID."
         },
         "title": {
           "type": "string",
-          "description": "Watchonly wallet title."
-        },
-        "balance": {
-          "type": "number",
-          "description": "Watchonly wallet balance as returned by the Watchonly extension."
+          "description": "Onchain wallet title."
         },
         "network": {
           "type": "string",
@@ -499,19 +549,19 @@
         }
       }
     },
-    "WatchonlyWalletListData": {
+    "OnchainWalletListData": {
       "type": "object",
       "required": ["wallets"],
       "properties": {
         "wallets": {
           "type": "array",
           "items": {
-            "$ref": "#/schemas/WatchonlyWallet"
+            "$ref": "#/schemas/OnchainWallet"
           }
         }
       }
     },
-    "WatchonlyWalletListResponse": {
+    "OnchainWalletListResponse": {
       "type": "object",
       "required": ["ok", "data"],
       "properties": {
@@ -520,7 +570,7 @@
           "enum": [true]
         },
         "data": {
-          "$ref": "#/schemas/WatchonlyWalletListData"
+          "$ref": "#/schemas/OnchainWalletListData"
         }
       }
     },
@@ -656,7 +706,44 @@
       "required": ["jar", "tips", "currencies"],
       "properties": {
         "jar": {
-          "$ref": "#/schemas/TipJar"
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "description": "Tip jar ID."
+            },
+            "title": {
+              "type": "string",
+              "description": "Tip jar title."
+            },
+            "description": {
+              "type": "string",
+              "description": "Public tip jar description."
+            },
+            "paymentMethod": {
+              "$ref": "#/schemas/PaymentMethod"
+            },
+            "currency": {
+              "type": "string",
+              "description": "Default amount currency."
+            },
+            "onchainLimit": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Offer on-chain payment strictly above this many satoshis."
+            },
+            "suggestedAmounts": {
+              "type": "array",
+              "items": {
+                "type": "number"
+              },
+              "description": "Suggested tip amounts in the jar currency."
+            },
+            "thankYouMessage": {
+              "type": "string",
+              "description": "Message shown after a successful tip."
+            }
+          }
         },
         "tips": {
           "type": "array",
@@ -720,12 +807,16 @@
           "type": "string",
           "maxLength": 280,
           "description": "Tipper message included in the invoice memo."
+        },
+        "method": {
+          "type": "string",
+          "enum": ["lightning", "onchain"]
         }
       }
     },
     "TipInvoiceData": {
       "type": "object",
-      "required": ["tipId", "paymentHash", "paymentRequest", "checkingId"],
+      "required": ["tipId", "method", "amountSat"],
       "properties": {
         "tipId": {
           "type": "string",
@@ -739,11 +830,25 @@
           "type": "string",
           "description": "Bolt11 payment request for the tip invoice."
         },
-        "checkingId": {
+        "method": {
           "type": "string",
-          "description": "LNbits checking ID for the tip invoice."
+          "enum": ["lightning", "onchain"]
+        },
+        "address": {
+          "type": "string"
+        },
+        "amountSat": {
+          "type": "integer"
         }
-      }
+      },
+      "oneOf": [
+        {
+          "required": ["address"]
+        },
+        {
+          "required": ["paymentHash", "paymentRequest"]
+        }
+      ]
     },
     "TipInvoiceResponse": {
       "type": "object",
@@ -980,7 +1085,7 @@
     },
     "delete-tip-jar": {
       "summary": "Delete tip jar",
-      "description": "Deletes a tip jar owned by the authenticated user if it has no paid tips.",
+      "description": "Stop checkout and delete associated tips in batches. Repeat until more is false.",
       "operationId": "tips_delete_tip_jar",
       "parameters": [
         {
@@ -1148,19 +1253,19 @@
         }
       }
     },
-    "list-tip-watchonly-wallets": {
-      "summary": "List Watchonly wallets",
-      "description": "Returns Watchonly extension wallets available for onchain tip jars.",
-      "operationId": "tips_list_tip_watchonly_wallets",
+    "list-tip-onchain-wallets": {
+      "summary": "List Onchain wallets",
+      "description": "Return native LNbits mainnet wallets ready to receive.",
+      "operationId": "tips_list_tip_onchain_wallets",
       "responses": {
         "200": {
-          "description": "Watchonly wallet list or extension-level error.",
+          "description": "Onchain wallet list or extension-level error.",
           "content": {
             "application/json": {
               "schema": {
                 "oneOf": [
                   {
-                    "$ref": "#/schemas/WatchonlyWalletListResponse"
+                    "$ref": "#/schemas/OnchainWalletListResponse"
                   },
                   {
                     "$ref": "#/schemas/ApiErrorResult"
@@ -1278,7 +1383,7 @@
     },
     "create-tip-invoice": {
       "summary": "Create tip invoice",
-      "description": "Creates a public Lightning invoice for a tip jar and stores a pending tip row.",
+      "description": "Reserve a fresh on-chain address or request a Lightning invoice from the selected jar.",
       "operationId": "tips_create_tip_invoice",
       "requestBody": {
         "required": true,
@@ -1316,6 +1421,170 @@
         },
         "413": {
           "$ref": "#/commonResponses/413"
+        }
+      }
+    },
+    "check-tip": {
+      "summary": "Check payment",
+      "description": "Verify this checkout without exposing wallet or donor details.",
+      "operationId": "tips_check_tip",
+      "parameters": [
+        {
+          "in": "path",
+          "name": "tip_id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Result or extension-level error."
+        }
+      }
+    },
+    "retry-webhook": {
+      "summary": "Retry webhook delivery",
+      "description": "Retry a failed or unconfirmed notification for a settled tip.",
+      "operationId": "tips_retry_webhook",
+      "parameters": [
+        {
+          "in": "path",
+          "name": "tip_id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Result or extension-level error."
+        }
+      }
+    },
+    "delete-tip": {
+      "summary": "Delete a tip",
+      "description": "Stop tracking this tip and remove its local record.",
+      "operationId": "tips_delete_tip",
+      "parameters": [
+        {
+          "in": "path",
+          "name": "tip_id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Result or extension-level error."
+        }
+      }
+    },
+    "update-tip": {
+      "summary": "Edit donor text",
+      "description": "Replace the name and message. Financial fields are immutable.",
+      "operationId": "tips_update_tip",
+      "parameters": [
+        {
+          "in": "path",
+          "name": "tip_id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Result or extension-level error."
+        }
+      },
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "maxLength": 60
+                },
+                "message": {
+                  "type": "string",
+                  "maxLength": 280
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "list-tips": {
+      "summary": "List all tips",
+      "description": "List and search tips across all your jars. Each row includes the jar ID.",
+      "operationId": "tips_list_all",
+      "parameters": [
+        {
+          "name": "search",
+          "in": "query",
+          "schema": {
+            "type": "string"
+          },
+          "description": "Search text for tipper name, message, or payment hash."
+        },
+        {
+          "name": "sortBy",
+          "in": "query",
+          "schema": {
+            "type": "string",
+            "enum": [
+              "amountSat",
+              "createdAt",
+              "jarTitle",
+              "name",
+              "paid",
+              "paidAt",
+              "paymentHash"
+            ]
+          },
+          "description": "Sort field."
+        },
+        {
+          "name": "descending",
+          "in": "query",
+          "schema": {
+            "type": "boolean"
+          },
+          "description": "Sort descending when true."
+        },
+        {
+          "name": "page",
+          "in": "query",
+          "schema": {
+            "type": "integer",
+            "minimum": 1,
+            "default": 1
+          }
+        },
+        {
+          "name": "rowsPerPage",
+          "in": "query",
+          "schema": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000,
+            "default": 10
+          }
+        }
+      ],
+      "responses": {
+        "200": {
+          "description": "Owner tip list or extension-level error."
         }
       }
     }

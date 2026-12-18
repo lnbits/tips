@@ -11,6 +11,97 @@
         return bridgeRequest({action: 'context'})
       },
 
+      downloadTips(rows) {
+        return bridgeRequest({
+          action: 'ui.download_csv',
+          filename: 'tips.csv',
+          columns: [
+            'ID',
+            'Jar ID',
+            'Jar',
+            'Created',
+            'Sats',
+            'Name',
+            'Message',
+            'Paid',
+            'Paid at',
+            'Method',
+            'Payment hash',
+            'Address',
+            'Webhook',
+            'Platform payout'
+          ],
+          rows: rows.map(tip =>
+            [
+              tip.id,
+              tip.jarId,
+              tip.jarTitle,
+              tip.createdAt,
+              tip.amountSat,
+              tip.name,
+              tip.message,
+              tip.paid,
+              tip.paidAt,
+              tip.method,
+              tip.paymentHash,
+              tip.address,
+              tip.webhookStatus,
+              tip.payoutStatus
+            ].map(value => String(value ?? ''))
+          )
+        })
+      },
+
+      downloadJars(rows) {
+        return bridgeRequest({
+          action: 'ui.download_csv',
+          filename: 'tip-jars.csv',
+          columns: [
+            'ID',
+            'Title',
+            'Lightning wallet',
+            'On-chain wallet',
+            'Limit (sats)',
+            'Webhook'
+          ],
+          rows: rows.map(jar =>
+            [
+              jar.id,
+              jar.title,
+              jar.walletId,
+              jar.onchainWalletId,
+              jar.onchainLimit,
+              jar.webhook
+            ].map(value => String(value ?? ''))
+          )
+        })
+      },
+
+      checkTip(id) {
+        return request(`${baseUrl}/payments/${encodeURIComponent(id)}`, {
+          method: 'POST'
+        })
+      },
+
+      updateTip(id, body) {
+        return request(`${baseUrl}/tips/${encodeURIComponent(id)}`, {
+          method: 'PUT',
+          body
+        })
+      },
+
+      deleteTip(id) {
+        return request(`${baseUrl}/tips/${encodeURIComponent(id)}`, {
+          method: 'DELETE'
+        })
+      },
+
+      retryWebhook(id) {
+        return request(`${baseUrl}/tips/${encodeURIComponent(id)}/webhook`, {
+          method: 'POST'
+        })
+      },
+
       notifyError(message) {
         return bridgeRequest({
           action: 'ui.notify',
@@ -58,7 +149,9 @@
         }
         const suffix = query.toString() ? `?${query.toString()}` : ''
         return request(
-          `${baseUrl}/jars/${encodeURIComponent(jarId)}/tips${suffix}`
+          jarId
+            ? `${baseUrl}/jars/${encodeURIComponent(jarId)}/tips${suffix}`
+            : `${baseUrl}/tips${suffix}`
         )
       },
 
@@ -72,8 +165,8 @@
         return request(`${baseUrl}/wallets`)
       },
 
-      listWatchonlyWallets() {
-        return request(`${baseUrl}/watchonly/wallets`)
+      listOnchainWallets() {
+        return request(`${baseUrl}/onchain/wallets`)
       },
 
       getBitcoinRate() {
@@ -119,7 +212,7 @@
     return bridgeRequest(message)
       .then(unwrapRuntimeResponse)
       .catch(error => {
-        logFailure('API request failed.', {method, path, body, error})
+        logFailure('API request failed.', {method, error})
         throw error
       })
   }
@@ -127,7 +220,7 @@
   function bridgeRequest(message) {
     if (window.parent === window) {
       const error = new Error('LNbits extension bridge is not available.')
-      logFailure('Bridge unavailable.', {message, error})
+      logFailure('Bridge unavailable.', {action: message.action, error})
       return Promise.reject(error)
     }
 
@@ -135,7 +228,7 @@
       .then(port => bridgePortRequest(port, message))
       .catch(error => {
         if (message.action !== 'api') {
-          logFailure('Bridge request failed.', {message, error})
+          logFailure('Bridge request failed.', {action: message.action, error})
         }
         throw error
       })
@@ -200,7 +293,7 @@
       const timeout = window.setTimeout(() => {
         port.removeEventListener('message', onMessage)
         const error = new Error('LNbits extension bridge timed out.')
-        logFailure('Bridge request timed out.', {id, message, error})
+        logFailure('Bridge request timed out.', {id, error})
         reject(error)
       }, 30000)
 
@@ -220,7 +313,7 @@
         port.removeEventListener('message', onMessage)
         if (response.ok === false) {
           const error = new Error(response.error || 'Extension call failed.')
-          logFailure('Bridge response failed.', {id, message, response, error})
+          logFailure('Bridge response failed.', {id, error})
           reject(error)
           return
         }

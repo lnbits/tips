@@ -65,15 +65,6 @@ pub fn delete(table: &str, id: &str) -> Result<(), String> {
     }
 }
 
-pub fn append_public(table: &str, source: &str, row: &Value) -> String {
-    wit::storage_append_public(&wit::StorageAppendPublicRequest {
-        table: table.into(),
-        source_id: source.into(),
-        data_json: row.to_string(),
-    })
-    .id
-}
-
 pub struct Page {
     pub rows: Vec<Value>,
     pub total: u64,
@@ -106,42 +97,122 @@ pub fn page(table: &str, options: Value) -> Result<Page, String> {
 }
 
 pub fn wallets() -> Vec<Value> {
-    wit::list_user_wallets()
-        .wallets
-        .into_iter()
-        .map(|w| {
-            let mut r = json!({"id":w.id,"name":w.name});
-            if let Some(c) = w.currency {
-                r["currency"] = c.into();
-            }
-            r
-        })
-        .collect()
+    wit::list_user_wallets(&wit::WalletsRequest {
+        wallet_type: Some("lightning".into()),
+    })
+    .wallets
+    .into_iter()
+    .filter(|w| w.receiving_ready)
+    .map(|w| {
+        let mut r = json!({"id":w.id,"name":w.name});
+        if let Some(c) = w.currency {
+            r["currency"] = c.into();
+        }
+        r
+    })
+    .collect()
 }
 
-pub fn invoice(
-    source: &str,
-    amount: f64,
-    currency: &str,
-    memo: &str,
-    extra: Vec<(String, String)>,
-) -> Value {
+pub fn invoice(source: &str, sat: u64, memo: &str) -> Result<Value, String> {
+    use crate::lnbits::extension::utils_lightning as lightning;
     let v = wit::create_invoice_public(&wit::InvoicePublicRequest {
         source_id: source.into(),
-        amount,
-        currency: currency.into(),
+        expiry: Some(86400),
+        amount: sat as f64,
+        currency: "sat".into(),
         memo: memo.into(),
-        extra,
+        extra: vec![("tipId".into(), source.into())],
     });
-    json!({"paymentHash":v.payment_hash,"paymentRequest":v.payment_request,"checkingId":v.checking_id})
+    let decoded = lightning::decode_invoice(&lightning::Bolt11Request {
+        bolt11: v.payment_request.clone(),
+    });
+    if !decoded.valid
+        || decoded.payment_hash.as_deref() != Some(v.payment_hash.as_str())
+        || decoded.amount_msat != Some(sat * 1000)
+        || decoded.expires_at.unwrap_or_default() <= now()
+    {
+        return Err("Lightning invoice does not match this tip.".into());
+    }
+    Ok(json!({"paymentHash":v.payment_hash,"paymentRequest":v.payment_request}))
 }
 
-pub fn extension(id: &str, method: &str, path: &str, body: Option<String>) -> (u16, String) {
-    let r = wit::extension_api_request(&wit::ExtensionApiRequestOptions {
-        extension_id: id.into(),
-        method: method.into(),
-        path: path.into(),
-        body,
+pub fn receiving_wallets() -> Vec<Value> {
+    wit::list_user_wallets(&wit::WalletsRequest {
+        wallet_type: Some("onchain".into()),
+    })
+    .wallets
+    .into_iter()
+    .filter(|w| w.receiving_ready && w.onchain_network.as_deref() == Some("Mainnet"))
+    .map(|w| json!({"id":w.id,"title":w.name,"network":w.onchain_network}))
+    .collect()
+}
+
+pub fn reserve(jar: &str, tip: &str) -> Result<(String, String), String> {
+    use crate::lnbits::extension::onchain;
+    let r = onchain::reserve_address_public(&onchain::ReserveRequest {
+        table: "tips".into(),
+        source_id: jar.into(),
+        checkout_id: tip.into(),
     });
-    (r.status_code, r.body)
+    if r.network != "Mainnet" || r.address.is_empty() || r.status_token.is_empty() {
+        return Err("A mainnet address could not be reserved.".into());
+    }
+    Ok((r.address, r.status_token))
+}
+
+pub fn confirmed(tip: &Value) -> u64 {
+    use crate::input::s;
+    use crate::lnbits::extension::onchain;
+    onchain::payment_status(&onchain::Query {
+        wallet_id: s(&tip["wallet_id"]).into(),
+        source_id: s(&tip["jar_id"]).into(),
+        checkout_id: s(&tip["id"]).into(),
+        address: s(&tip["address"]).into(),
+        status_token: Some(s(&tip["status_token"]).into()),
+    })
+    .confirmed_sat
+}
+
+pub fn invoice_status(hash: &str, source: &str) -> wit::InvoiceStatusResponse {
+    wit::invoice_status(&wit::InvoiceStatusRequest {
+        payment_hash: hash.into(),
+        source_id: source.into(),
+    })
+}
+
+pub fn post_webhook(url: &str, id: &str, body: Value) -> u16 {
+    wit::http_request(&wit::HttpRequestOptions {
+        method: "POST".into(),
+        url: url.into(),
+        headers: vec![
+            ("Content-Type".into(), "application/json".into()),
+            ("X-LNbits-Tip-ID".into(), id.into()),
+        ],
+        body: Some(body.to_string()),
+    })
+    .status_code
+}
+
+pub fn ensure_recovery() -> Result<(), String> {
+    use crate::lnbits::extension::scheduler;
+    let jobs = scheduler::list_schedules(&scheduler::Query {
+        scope: "user".into(),
+        limit: 100,
+        offset: 0,
+    });
+    let rows: Vec<Value> =
+        serde_json::from_str(&jobs.schedules_json).map_err(|_| "Could not read recovery jobs.")?;
+    // Keep an existing job's due time and respect an administrator's pause.
+    if !rows.iter().any(|job| job["handler"] == "recover-tips") {
+        scheduler::set_schedule(&scheduler::Policy {
+            id: None,
+            scope: "user".into(),
+            handler: "recover-tips".into(),
+            cron_expression: "* * * * *".into(),
+            timezone: "UTC".into(),
+            payload_json: "{}".into(),
+            enabled: true,
+        });
+    }
+    Ok(())
 }

@@ -1,21 +1,22 @@
 {
   "id": "tips",
   "name": "Tips",
-  "short_description": "Receive Lightning tips with short messages.",
+  "short_description": "Receive Lightning and on-chain tips with short messages.",
   "version": "0.2.0",
-  "min_lnbits_version": "1.5.5",
-
+  "min_lnbits_version": "1.8.0-rc1",
   "extension_type": "wasm",
   "wasm": {
     "module": "wasm/module.wasm",
     "exports": [
       {
         "name": "create-tip-jar",
-        "visibility": "authenticated"
+        "visibility": "authenticated",
+        "sync": true
       },
       {
         "name": "update-tip-jar",
-        "visibility": "authenticated"
+        "visibility": "authenticated",
+        "sync": true
       },
       {
         "name": "list-tip-jars",
@@ -23,7 +24,8 @@
       },
       {
         "name": "delete-tip-jar",
-        "visibility": "authenticated"
+        "visibility": "authenticated",
+        "sync": true
       },
       {
         "name": "list-tip-jar-tips",
@@ -34,7 +36,7 @@
         "visibility": "authenticated"
       },
       {
-        "name": "list-tip-watchonly-wallets",
+        "name": "list-tip-onchain-wallets",
         "visibility": "authenticated"
       },
       {
@@ -51,11 +53,38 @@
       },
       {
         "name": "create-tip-invoice",
-        "visibility": "public"
+        "visibility": "public",
+        "sync": true
       },
       {
         "name": "record-payment",
-        "visibility": "event"
+        "visibility": "event",
+        "sync": true
+      },
+      {
+        "name": "update-tip",
+        "visibility": "authenticated",
+        "sync": true
+      },
+      {
+        "name": "delete-tip",
+        "visibility": "authenticated",
+        "sync": true
+      },
+      {
+        "name": "retry-webhook",
+        "visibility": "authenticated",
+        "sync": true
+      },
+      {
+        "name": "check-tip",
+        "visibility": "public",
+        "sync": true
+      },
+      {
+        "name": "recover-tips",
+        "visibility": "event",
+        "sync": true
       }
     ]
   },
@@ -120,14 +149,21 @@
     },
     {
       "method": "GET",
+      "path": "/tips",
+      "auth": "user",
+      "export": "list-tip-jar-tips",
+      "openapi": "#/routes/list-tips"
+    },
+    {
+      "method": "GET",
       "path": "/wallets",
       "export": "list-tip-wallets",
       "auth": "user"
     },
     {
       "method": "GET",
-      "path": "/watchonly/wallets",
-      "export": "list-tip-watchonly-wallets",
+      "path": "/onchain/wallets",
+      "export": "list-tip-onchain-wallets",
       "auth": "user"
     },
     {
@@ -155,7 +191,51 @@
       "method": "POST",
       "path": "/invoice",
       "export": "create-tip-invoice",
-      "auth": "public"
+      "auth": "public",
+      "ownerContext": {
+        "table": "tip_jars",
+        "idParam": "jarId"
+      }
+    },
+    {
+      "method": "PUT",
+      "path": "/tips/{tip_id}",
+      "export": "update-tip",
+      "auth": "user",
+      "path_params": {
+        "tip_id": "tipId"
+      }
+    },
+    {
+      "method": "DELETE",
+      "path": "/tips/{tip_id}",
+      "export": "delete-tip",
+      "auth": "user",
+      "path_params": {
+        "tip_id": "tipId"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/tips/{tip_id}/webhook",
+      "export": "retry-webhook",
+      "auth": "user",
+      "path_params": {
+        "tip_id": "tipId"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/payments/{tip_id}",
+      "export": "check-tip",
+      "auth": "public",
+      "path_params": {
+        "tip_id": "tipId"
+      },
+      "ownerContext": {
+        "table": "tips",
+        "idParam": "tipId"
+      }
     }
   ],
   "permissions": [
@@ -177,7 +257,8 @@
             "currency",
             "suggested_amounts",
             "thank_you_message",
-            "onchain_address"
+            "onchain_limit",
+            "deleting"
           ]
         }
       ]
@@ -187,34 +268,11 @@
       "description": "Write data in the tips extension storage namespace."
     },
     {
-      "id": "ext.storage.append_public",
-      "description": "Create pending tip rows from public tip jar pages.",
-      "policies": [
-        {
-          "table": "tips",
-          "source_table": "tip_jars",
-          "source_id_field": "jar_id",
-          "allowed_fields": [
-            "amount_sat",
-            "name",
-            "message",
-            "payment_hash",
-            "paid",
-            "created_at"
-          ]
-        }
-      ]
-    },
-    {
-      "id": "wallet.create_invoice",
-      "description": "Create incoming Lightning invoices from authenticated extension pages."
-    },
-    {
       "id": "wallet.create_invoice_public",
       "description": "Create incoming Lightning invoices for selected wallets.",
       "policies": [
         {
-          "table": "tip_jars",
+          "table": "tips",
           "wallet_field": "wallet_id"
         }
       ]
@@ -233,7 +291,7 @@
     },
     {
       "id": "http.request",
-      "description": "Fetch external Bitcoin exchange rates from mempool.space.",
+      "description": "Read mempool.space prices and send settled tips to administrator-approved HTTPS origins.",
       "policies": [
         {
           "host": "https://mempool.space"
@@ -241,14 +299,33 @@
       ]
     },
     {
-      "id": "extension.api.request",
-      "description": "Read Watchonly accounts and create receive addresses for onchain tip jars.",
+      "id": "wallet.invoice_status",
+      "description": "Verify incoming tips and recover missed Lightning settlements."
+    },
+    {
+      "id": "onchain.reserve_address_public",
+      "description": "Reserve a fresh native address for a saved tip.",
       "policies": [
         {
-          "id": "watchonly",
-          "access": [
-            "read"
-          ]
+          "table": "tips",
+          "wallet_field": "wallet_id",
+          "source_id_field": "jar_id"
+        }
+      ]
+    },
+    {
+      "id": "onchain.payments.read",
+      "description": "Check confirmed payments to reserved tip addresses."
+    },
+    {
+      "id": "scheduler.user",
+      "description": "Check pending tips every minute for this account.",
+      "policies": [
+        {
+          "handler": "recover-tips",
+          "cron_expression": "* * * * *",
+          "timezone": "UTC",
+          "max_jobs_per_user": 1
         }
       ]
     }
