@@ -65,11 +65,18 @@ jobs:
           tag: ${{ github.ref_name }}
           repo_name: ${{ github.event.repository.name }}
         run: |
+          # Publishing through the GitHub UI also pushes the new tag.
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "Release $tag already exists"
+            exit 0
+          fi
           gh release create "$tag" \
             --title "$tag" \
             --notes "https://github.com/lnbits/$repo_name/releases/tag/$tag"
 
   pullrequest:
+    # v0.3.0 targets only the development registry.
+    if: github.ref_name != 'v0.3.0'
     name: Update WASM extension registry
     runs-on: ubuntu-latest
     needs: release
